@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=My Product
+Comment=A box_create application
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/box_create %u
+Terminal=false
+Type=Application
+Icon=box_create
+Categories=Utility;
+StartupWMClass=box_create
+
+ 
