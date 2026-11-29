@@ -363,6 +363,11 @@ func (s *SandboxService) reconcileBoxes() {
 			log.Printf("warning: pruning stale row for box %s failed: %v", boxID, err)
 			continue
 		}
+		// The box is gone from the cloud, so its terminal connect script has
+		// no target anymore — clean it up best-effort.
+		if err := s.removeConnectScript(boxID); err != nil {
+			log.Printf("warning: pruned box %s, but removing its terminal connect script failed: %v", boxID, err)
+		}
 		log.Printf("pruned local row for box %s (no longer exists remotely)", boxID)
 	}
 }
@@ -394,6 +399,10 @@ func (s *SandboxService) Delete(id string) error {
 			if err := removeSSHConnection(s.zedSettingsPath, boxID); err != nil {
 				log.Printf("warning: box %s deleted, but removing the SSH connection from Zed settings failed: %v", boxID, err)
 			}
+		}
+		// Same best-effort policy for the per-box terminal connect script.
+		if err := s.removeConnectScript(boxID); err != nil {
+			log.Printf("warning: box %s deleted, but removing its terminal connect script failed: %v", boxID, err)
 		}
 	}
 

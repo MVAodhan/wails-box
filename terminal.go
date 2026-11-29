@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,18 +80,26 @@ func (s *SandboxService) ensureTerminalHelpers() error {
 // (e.g. "proud-cheetah-78388") are expected to be alphanumerics and hyphens.
 var unsafeNameChars = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 
+// connectScriptPath returns the path of the per-box .command file Terminal.app
+// runs for this box.
+func (s *SandboxService) connectScriptPath(boxID string) (string, error) {
+	if unsafeNameChars.MatchString(boxID) {
+		return "", fmt.Errorf("box id %q contains unexpected characters", boxID)
+	}
+	return filepath.Join(s.dataDir, "ssh", "connect-"+boxID+".command"), nil
+}
+
 // connectScript writes (idempotently) the .command file Terminal.app runs for
 // this box and returns its path. The file contains no secrets — only the
 // user@host target.
 func (s *SandboxService) connectScript(boxID string) (string, error) {
-	if unsafeNameChars.MatchString(boxID) {
-		return "", fmt.Errorf("box id %q contains unexpected characters", boxID)
+	path, err := s.connectScriptPath(boxID)
+	if err != nil {
+		return "", err
 	}
-	dir := filepath.Join(s.dataDir, "ssh")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", fmt.Errorf("create ssh dir: %w", err)
 	}
-	path := filepath.Join(dir, "connect-"+boxID+".command")
 
 	host := strings.TrimPrefix(s.boxClient.BaseURL, "https://")
 	askpassPath := filepath.Join(s.dataDir, "bin", "box-askpass")
@@ -112,4 +121,18 @@ func (s *SandboxService) connectScript(boxID string) (string, error) {
 		return "", fmt.Errorf("write connect script: %w", err)
 	}
 	return path, nil
+}
+
+// removeConnectScript deletes the per-box .command file. A missing file is a
+// no-op — the script only exists after a terminal has been opened for the
+// box.
+func (s *SandboxService) removeConnectScript(boxID string) error {
+	path, err := s.connectScriptPath(boxID)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove connect script: %w", err)
+	}
+	return nil
 }
