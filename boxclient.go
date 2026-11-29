@@ -27,6 +27,10 @@ const (
 	defaultModel      = "openrouter/z-ai/glm-5.3-flash"
 )
 
+// runtimes lists the box runtimes offered by the create dialog. The API also
+// supports alpine variants ("node-alpine", ...) — add them here to expose.
+var runtimes = []string{"node", "python", "golang"}
+
 // defaultAgentConfig returns the agent defaults used for new boxes and for
 // restores (snapshots do not store agent API keys, so it is passed again).
 func defaultAgentConfig() *AgentConfig {

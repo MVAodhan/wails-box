@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,6 +65,7 @@ type SandboxService struct {
 	db              *sql.DB
 	boxClient       *BoxClient
 	zedSettingsPath string
+	dataDir         string // ~/.box_create; holds the ssh helper scripts
 }
 
 // NewSandboxService opens (or creates) the database in a .box_create folder in
@@ -128,6 +130,7 @@ func NewSandboxService() (*SandboxService, error) {
 		db:              db,
 		boxClient:       NewBoxClient(),
 		zedSettingsPath: filepath.Join(homeDir, ".config", "zed", "settings.json"),
+		dataDir:         dir,
 	}, nil
 }
 
@@ -209,20 +212,28 @@ func (s *SandboxService) storeBox(boxID, name, runtime, status string) (Sandbox,
 	return sb, nil
 }
 
-// Create provisions a new Upstash box and stores it right away, so the card
-// appears immediately (the status is typically "creating"); the reconcile on
-// List refreshes the status as provisioning completes. It also registers the
-// box as an SSH connection in Zed's settings.
-func (s *SandboxService) Create(name string) (Sandbox, error) {
+// Create provisions a new Upstash box with the given runtime and stores it
+// right away, so the card appears immediately (the status is typically
+// "creating"); the reconcile on List refreshes the status as provisioning
+// completes. It also registers the box as an SSH connection in Zed's
+// settings.
+func (s *SandboxService) Create(name, runtime string) (Sandbox, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return Sandbox{}, errors.New("sandbox name cannot be empty")
+	}
+	runtime = strings.ToLower(strings.TrimSpace(runtime))
+	if runtime == "" {
+		runtime = defaultBoxRuntime
+	}
+	if !slices.Contains(runtimes, runtime) {
+		return Sandbox{}, fmt.Errorf("unsupported runtime %q (supported: %s)", runtime, strings.Join(runtimes, ", "))
 	}
 	if err := s.ensureBoxAPIKey(); err != nil {
 		return Sandbox{}, err
 	}
 
-	box, err := s.boxClient.CreateBox(defaultBoxRuntime, defaultAgentConfig())
+	box, err := s.boxClient.CreateBox(runtime, defaultAgentConfig())
 	if err != nil {
 		return Sandbox{}, fmt.Errorf("create box: %w", err)
 	}

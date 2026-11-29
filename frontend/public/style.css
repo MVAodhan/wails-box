@@ -831,6 +831,34 @@ input[type="text"] {
     cursor: default;
 }
 
+/* ----- Runtime picker (create dialog) --------------------------------------- */
+.seg {
+    display: inline-flex;
+    gap: 6px;
+}
+
+.seg-btn {
+    padding: 6px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    border-radius: 999px;
+    cursor: pointer;
+    transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.seg-btn:hover {
+    color: var(--text);
+}
+
+.seg-btn.is-active {
+    color: #fff;
+    background: var(--grad);
+    border-color: transparent;
+}
+
 /* ----- Mobile -------------------------------------------------------------- */
 @media (max-width: 640px) {
     .container {

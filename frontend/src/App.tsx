@@ -33,6 +33,9 @@ interface PublicURLCard {
 
 type Tab = 'sandboxes' | 'snapshots';
 
+// Mirrors the Go runtimes allowlist (boxclient.go).
+const RUNTIMES = ['node', 'python', 'golang'];
+
 const formatDate = (ts: number) =>
   new Date(ts).toLocaleDateString(undefined, {
     month: "short",
@@ -51,6 +54,7 @@ function App() {
   const [cards, setCards] = useState<SandboxCard[]>([]);
   const [snaps, setSnaps] = useState<SnapshotCard[]>([]);
   const [name, setName] = useState('');
+  const [runtime, setRuntime] = useState('node');
   const [busy, setBusy] = useState(false);
 
   // Inline forms: which sandbox is showing its "name a snapshot" input, and
@@ -100,10 +104,11 @@ function App() {
       return;
     }
     setBusy(true);
-    SandboxService.Create(trimmed)
+    SandboxService.Create(trimmed, runtime)
       .then((created) => {
         setCards([created, ...cards]);
         setName('');
+        setRuntime('node');
         createDialogRef.current?.close();
         showToast(`Created "${trimmed}"`);
       })
@@ -231,25 +236,14 @@ function App() {
       .catch(() => showToast(text));
   };
 
-  // Copies the sandbox's terminal SSH command (the backend writes it to the
-  // clipboard) and shows what was copied.
-  const copySSHCommand = (card: SandboxCard) => {
-    SandboxService.CopySSHCommand(card.id)
-      .then((command) => showToast(command))
+  // Opens a macOS Terminal window with an SSH session into the box; the API
+  // key is supplied automatically by the backend's askpass helper.
+  const openTerminal = (card: SandboxCard) => {
+    SandboxService.OpenTerminal(card.id)
+      .then((command) => showToast(`Opening Terminal — ${command}`))
       .catch((err) => {
         console.error(err);
-        showToast('Could not copy SSH command');
-      });
-  };
-
-  // Copies the Box API key — the SSH password. The backend writes it to the
-  // clipboard directly, so the key never passes through the frontend.
-  const copySSHPassword = () => {
-    SandboxService.CopySSHPassword()
-      .then(() => showToast('API key copied — paste it as the SSH password'))
-      .catch((err) => {
-        console.error(err);
-        showToast('Could not copy API key');
+        showToast('Could not open Terminal');
       });
   };
 
@@ -360,22 +354,12 @@ function App() {
                           <button
                             type="button"
                             className="card-delete"
-                            aria-label={`Copy SSH command for ${card.name}`}
-                            title="Copy SSH command"
+                            aria-label={`Open Terminal for ${card.name}`}
+                            title="Open in Terminal"
                             disabled={busy}
-                            onClick={() => copySSHCommand(card)}
+                            onClick={() => openTerminal(card)}
                           >
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></svg>
-                          </button>
-                          <button
-                            type="button"
-                            className="card-delete"
-                            aria-label={`Copy API key (SSH password) for ${card.name}`}
-                            title="Copy API key (SSH password)"
-                            disabled={busy}
-                            onClick={copySSHPassword}
-                          >
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m21 2-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg>
                           </button>
                           <button
                             type="button"
@@ -532,7 +516,24 @@ function App() {
                 />
               </div>
             </label>
-            {/* More box configuration options (runtime, size, keep-alive, …) go here. */}
+            <label className="field">
+              <span className="field-label">Runtime</span>
+              <div className="seg" role="radiogroup" aria-label="Runtime">
+                {RUNTIMES.map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    role="radio"
+                    aria-checked={runtime === r}
+                    className={runtime === r ? 'seg-btn is-active' : 'seg-btn'}
+                    onClick={() => setRuntime(r)}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+            </label>
+            {/* More box configuration options (size, keep-alive, …) go here. */}
             <footer className="dialog-footer">
               <button type="button" className="btn ghost" onClick={() => createDialogRef.current?.close()}>Cancel</button>
               <button type="submit" className="btn" disabled={!name.trim() || busy}>Create</button>

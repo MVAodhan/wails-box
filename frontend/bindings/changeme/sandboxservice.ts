@@ -18,35 +18,14 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
- * CopySSHCommand copies the terminal command for SSH-ing into the sandbox's
- * box (`ssh <box-id>@<host>`) and returns it so the UI can show what was
- * copied. The username is the Upstash box id — the same identifier the
- * Upstash console prints, and the username the Zed SSH connection is
- * registered with. The command never contains the password, so it is safe
- * to paste into any terminal.
+ * Create provisions a new Upstash box with the given runtime and stores it
+ * right away, so the card appears immediately (the status is typically
+ * "creating"); the reconcile on List refreshes the status as provisioning
+ * completes. It also registers the box as an SSH connection in Zed's
+ * settings.
  */
-export function CopySSHCommand(id: string): $CancellablePromise<string> {
-    return $Call.ByID(1210514456, id);
-}
-
-/**
- * CopySSHPassword puts the Box API key on the clipboard so it can be pasted
- * as the SSH password (the Upstash console's "# Password is your API key").
- * The key stays inside the Go process: pbcopy runs here and only an error is
- * returned to the frontend.
- */
-export function CopySSHPassword(): $CancellablePromise<void> {
-    return $Call.ByID(155643130);
-}
-
-/**
- * Create provisions a new Upstash box and stores it right away, so the card
- * appears immediately (the status is typically "creating"); the reconcile on
- * List refreshes the status as provisioning completes. It also registers the
- * box as an SSH connection in Zed's settings.
- */
-export function Create(name: string): $CancellablePromise<$models.Sandbox> {
-    return $Call.ByID(3044054786, name);
+export function Create(name: string, runtime: string): $CancellablePromise<$models.Sandbox> {
+    return $Call.ByID(3044054786, name, runtime);
 }
 
 /**
@@ -132,6 +111,16 @@ export function ListPublicURLs(id: string): $CancellablePromise<$models.PublicUR
  */
 export function ListSnapshots(): $CancellablePromise<$models.Snapshot[] | null> {
     return $Call.ByID(606727927);
+}
+
+/**
+ * OpenTerminal opens a macOS Terminal window with an SSH session into the
+ * sandbox's box. The Box API key (the SSH password) is supplied automatically
+ * through an SSH_ASKPASS helper, so the user never types or sees it; the
+ * returned command string is only for the UI's toast.
+ */
+export function OpenTerminal(id: string): $CancellablePromise<string> {
+    return $Call.ByID(1295602470, id);
 }
 
 /**
