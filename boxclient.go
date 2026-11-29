@@ -86,9 +86,10 @@ func (c *BoxClient) doRequest(method, path string, body []byte) ([]byte, error) 
 	return respBody, nil
 }
 
-// CreateBox creates a new Box via POST /v2/box, then polls until provisioning
-// finishes (the SDK does the same, up to 5 minutes).
-// agent is optional (nil = no agent configured on the box).
+// CreateBox creates a new Box via POST /v2/box. It returns as soon as the
+// API accepts the creation — the status is typically "creating" and
+// provisioning finishes server-side; the app's reconcile (on List) picks up
+// the final status. agent is optional (nil = no agent configured on the box).
 func (c *BoxClient) CreateBox(runtime string, agent *AgentConfig) (map[string]interface{}, error) {
 	payload := map[string]interface{}{
 		"runtime": runtime, // "node", "python", "golang" etc. (alpine variants: "node-alpine", ...)
@@ -117,13 +118,15 @@ func (c *BoxClient) CreateBox(runtime string, agent *AgentConfig) (map[string]in
 	if err := json.Unmarshal(respBody, &box); err != nil {
 		return nil, err
 	}
-	return c.pollBoxUntilReady(box)
+	return box, nil
 }
 
 // CreateBoxFromSnapshot provisions a new box from a snapshot —
-// POST /v2/box/from-snapshot, then the same polling as CreateBox.
-// agent is optional (nil = inherit the snapshot's agent model; note the
-// snapshot never stores the agent API key, so pass agent to set one).
+// POST /v2/box/from-snapshot. Like CreateBox it returns once the API accepts
+// the request (status typically "creating"); the app's reconcile picks up
+// the final status. agent is optional (nil = inherit the snapshot's agent
+// model; note the snapshot never stores the agent API key, so pass agent to
+// set one).
 func (c *BoxClient) CreateBoxFromSnapshot(snapshotID, name string, agent *AgentConfig) (map[string]interface{}, error) {
 	payload := map[string]interface{}{
 		"snapshot_id": snapshotID,
@@ -152,36 +155,7 @@ func (c *BoxClient) CreateBoxFromSnapshot(snapshotID, name string, agent *AgentC
 	if err := json.Unmarshal(respBody, &box); err != nil {
 		return nil, err
 	}
-	return c.pollBoxUntilReady(box)
-}
-
-// pollBoxUntilReady polls GET /v2/box/{id} until the box leaves "creating"
-// (matches SDK: 5 min max, ~2s delay).
-func (c *BoxClient) pollBoxUntilReady(box map[string]interface{}) (map[string]interface{}, error) {
-	id, _ := box["id"].(string)
-	if id == "" {
-		return box, nil
-	}
-
-	deadline := time.Now().Add(5 * time.Minute)
-	for {
-		status, _ := box["status"].(string)
-		if status != "creating" {
-			if status == "error" {
-				return box, fmt.Errorf("box creation failed (status: error)")
-			}
-			return box, nil
-		}
-		if time.Now().After(deadline) {
-			return box, fmt.Errorf("box creation timed out (still creating)")
-		}
-		time.Sleep(2 * time.Second)
-
-		box, err := c.GetBox(id)
-		if err != nil {
-			return box, err
-		}
-	}
+	return box, nil
 }
 
 // ListBoxes lists all Boxes — GET /v2/box (not /v2/boxes).

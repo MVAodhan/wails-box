@@ -101,6 +101,10 @@ func NewSandboxService() (*SandboxService, error) {
 			status      TEXT NOT NULL DEFAULT '',
 			size_bytes  INTEGER NOT NULL DEFAULT 0,
 			created_at  INTEGER NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS app_settings (
+			key   TEXT PRIMARY KEY,
+			value TEXT NOT NULL
 		);`
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
@@ -150,42 +154,65 @@ func (s *SandboxService) lookupBoxID(id string) (string, error) {
 	return boxID, nil
 }
 
-// storeBox inserts a sandbox row for a freshly provisioned box and registers
+// storeBox stores a sandbox row for a freshly provisioned box and registers
 // it as a Zed SSH connection. A settings-file hiccup must not fail the whole
 // call (the box already exists in the cloud — failing would orphan it), so it
-// only logs.
+// only logs. There is one local row per cloud box: if a reconcile imported
+// the box while it was still provisioning, that row is refreshed instead of
+// inserting a duplicate card.
 func (s *SandboxService) storeBox(boxID, name, runtime, status string) (Sandbox, error) {
-	id, err := newID()
-	if err != nil {
-		return Sandbox{}, fmt.Errorf("generate id: %w", err)
+	var existingID string
+	err := s.db.QueryRow(`SELECT id FROM sandboxes WHERE box_id = ?`, boxID).Scan(&existingID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Sandbox{}, fmt.Errorf("lookup sandbox by box: %w", err)
 	}
 
-	sb := Sandbox{
-		ID:        id,
-		BoxID:     boxID,
-		Name:      name,
-		Runtime:   runtime,
-		Status:    status,
-		CreatedAt: time.Now().UnixMilli(),
-	}
-	_, err = s.db.Exec(
-		`INSERT INTO sandboxes (id, box_id, name, runtime, status, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		sb.ID, sb.BoxID, sb.Name, sb.Runtime, sb.Status, sb.CreatedAt,
-	)
-	if err != nil {
-		return Sandbox{}, fmt.Errorf("insert sandbox: %w", err)
+	var sb Sandbox
+	if existingID != "" {
+		if _, err := s.db.Exec(
+			`UPDATE sandboxes SET name = ?, runtime = ?, status = ? WHERE id = ?`,
+			name, runtime, status, existingID,
+		); err != nil {
+			return Sandbox{}, fmt.Errorf("update sandbox: %w", err)
+		}
+		sb = Sandbox{ID: existingID, BoxID: boxID, Name: name, Runtime: runtime, Status: status}
+		if err := s.db.QueryRow(`SELECT created_at FROM sandboxes WHERE id = ?`, existingID).Scan(&sb.CreatedAt); err != nil {
+			return Sandbox{}, fmt.Errorf("lookup sandbox: %w", err)
+		}
+	} else {
+		id, err := newID()
+		if err != nil {
+			return Sandbox{}, fmt.Errorf("generate id: %w", err)
+		}
+		sb = Sandbox{
+			ID:        id,
+			BoxID:     boxID,
+			Name:      name,
+			Runtime:   runtime,
+			Status:    status,
+			CreatedAt: time.Now().UnixMilli(),
+		}
+		if _, err := s.db.Exec(
+			`INSERT INTO sandboxes (id, box_id, name, runtime, status, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			sb.ID, sb.BoxID, sb.Name, sb.Runtime, sb.Status, sb.CreatedAt,
+		); err != nil {
+			return Sandbox{}, fmt.Errorf("insert sandbox: %w", err)
+		}
 	}
 
-	host := strings.TrimPrefix(s.boxClient.BaseURL, "https://")
-	if err := appendSSHConnection(s.zedSettingsPath, host, boxID); err != nil {
-		log.Printf("warning: box %s created, but adding the SSH connection to Zed settings failed: %v", boxID, err)
+	if s.zedSyncEnabled() {
+		host := strings.TrimPrefix(s.boxClient.BaseURL, "https://")
+		if err := appendSSHConnection(s.zedSettingsPath, host, boxID); err != nil {
+			log.Printf("warning: box %s created, but adding the SSH connection to Zed settings failed: %v", boxID, err)
+		}
 	}
 	return sb, nil
 }
 
-// Create provisions a new Upstash box (polling until it leaves "creating",
-// which can take minutes), stores it in SQLite, and registers it as an SSH
-// connection in Zed's settings.
+// Create provisions a new Upstash box and stores it right away, so the card
+// appears immediately (the status is typically "creating"); the reconcile on
+// List refreshes the status as provisioning completes. It also registers the
+// box as an SSH connection in Zed's settings.
 func (s *SandboxService) Create(name string) (Sandbox, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -196,18 +223,12 @@ func (s *SandboxService) Create(name string) (Sandbox, error) {
 	}
 
 	box, err := s.boxClient.CreateBox(defaultBoxRuntime, defaultAgentConfig())
+	if err != nil {
+		return Sandbox{}, fmt.Errorf("create box: %w", err)
+	}
 	boxID, _ := box["id"].(string)
 	if boxID == "" {
-		if err != nil {
-			return Sandbox{}, fmt.Errorf("create box: %w", err)
-		}
 		return Sandbox{}, fmt.Errorf("created box has no id: %v", box)
-	}
-	if err != nil {
-		// The API accepted the creation (we have an id) but polling didn't
-		// finish in time — keep the row; the box may still become ready, and
-		// the reconcile on the next List refreshes its status.
-		log.Printf("warning: box %s accepted, but polling did not finish: %v", boxID, err)
 	}
 	status, _ := box["status"].(string)
 
@@ -356,9 +377,12 @@ func (s *SandboxService) Delete(id string) error {
 		}
 		// The box is already gone here, so a Zed cleanup failure is only
 		// logged — failing the call would leave a row that can never succeed
-		// (the API delete would 404 on retry).
-		if err := removeSSHConnection(s.zedSettingsPath, boxID); err != nil {
-			log.Printf("warning: box %s deleted, but removing the SSH connection from Zed settings failed: %v", boxID, err)
+		// (the API delete would 404 on retry). Skipped when sync is off: the
+		// app then leaves Zed's settings untouched.
+		if s.zedSyncEnabled() {
+			if err := removeSSHConnection(s.zedSettingsPath, boxID); err != nil {
+				log.Printf("warning: box %s deleted, but removing the SSH connection from Zed settings failed: %v", boxID, err)
+			}
 		}
 	}
 
@@ -370,6 +394,54 @@ func (s *SandboxService) Delete(id string) error {
 		return fmt.Errorf("sandbox %q not found", id)
 	}
 	return nil
+}
+
+// zedSyncSettingKey is the app_settings row key for the Zed connection-sync
+// preference.
+const zedSyncSettingKey = "zed_sync_enabled"
+
+// IsZedSyncEnabled reports whether created/deleted boxes are registered as
+// SSH connections in Zed's settings. Defaults to true while no preference
+// has been stored, matching the historical always-on behavior.
+func (s *SandboxService) IsZedSyncEnabled() (bool, error) {
+	var value string
+	err := s.db.QueryRow(`SELECT value FROM app_settings WHERE key = ?`, zedSyncSettingKey).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read zed sync setting: %w", err)
+	}
+	return value == "1", nil
+}
+
+// SetZedSync stores the Zed connection-sync preference. It only affects
+// future box creates/deletes: existing Zed entries are left untouched, so
+// turning sync off never deletes the user's connections.
+func (s *SandboxService) SetZedSync(enabled bool) error {
+	value := "0"
+	if enabled {
+		value = "1"
+	}
+	if _, err := s.db.Exec(
+		`INSERT INTO app_settings (key, value) VALUES (?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		zedSyncSettingKey, value,
+	); err != nil {
+		return fmt.Errorf("store zed sync setting: %w", err)
+	}
+	return nil
+}
+
+// zedSyncEnabled is the internal form of IsZedSyncEnabled: a read failure
+// keeps the historical always-on behavior rather than silently disabling
+// the Zed registration.
+func (s *SandboxService) zedSyncEnabled() bool {
+	enabled, err := s.IsZedSyncEnabled()
+	if err != nil {
+		return true
+	}
+	return enabled
 }
 
 // CreateSnapshot captures a named snapshot of the sandbox's cloud box and
@@ -570,8 +642,10 @@ func (s *SandboxService) DeletePublicURL(id string, port int) error {
 	return nil
 }
 
-// CreateFromSnapshot provisions a new box from a stored snapshot and registers
-// it like any other sandbox. The source snapshot is untouched.
+// CreateFromSnapshot provisions a new box from a stored snapshot and stores
+// it right away, so the card appears immediately (status typically
+// "creating"); the reconcile on List refreshes the status as provisioning
+// completes. The source snapshot is untouched.
 func (s *SandboxService) CreateFromSnapshot(id, name string) (Sandbox, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -591,15 +665,12 @@ func (s *SandboxService) CreateFromSnapshot(id, name string) (Sandbox, error) {
 	}
 
 	box, err := s.boxClient.CreateBoxFromSnapshot(snapshotID, name, defaultAgentConfig())
+	if err != nil {
+		return Sandbox{}, fmt.Errorf("create box from snapshot: %w", err)
+	}
 	boxID, _ := box["id"].(string)
 	if boxID == "" {
-		if err != nil {
-			return Sandbox{}, fmt.Errorf("create box from snapshot: %w", err)
-		}
 		return Sandbox{}, fmt.Errorf("created box has no id: %v", box)
-	}
-	if err != nil {
-		log.Printf("warning: box %s accepted, but polling did not finish: %v", boxID, err)
 	}
 	status, _ := box["status"].(string)
 	runtime, _ := box["runtime"].(string)

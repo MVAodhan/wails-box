@@ -10,4 +10,14 @@ export default defineConfig({
     strictPort: true,
   },
   plugins: [react(), wails("./bindings")],
+  build: {
+    rollupOptions: {
+      // Multi-page: the main window loads index.html, the settings window
+      // loads settings.html.
+      input: {
+        main: "index.html",
+        settings: "settings.html",
+      },
+    },
+  },
 });

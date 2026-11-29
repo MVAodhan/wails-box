@@ -18,17 +18,42 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
- * Create provisions a new Upstash box (polling until it leaves "creating",
- * which can take minutes), stores it in SQLite, and registers it as an SSH
- * connection in Zed's settings.
+ * CopySSHCommand copies the terminal command for SSH-ing into the sandbox's
+ * box (`ssh <box-id>@<host>`) and returns it so the UI can show what was
+ * copied. The username is the Upstash box id — the same identifier the
+ * Upstash console prints, and the username the Zed SSH connection is
+ * registered with. The command never contains the password, so it is safe
+ * to paste into any terminal.
+ */
+export function CopySSHCommand(id: string): $CancellablePromise<string> {
+    return $Call.ByID(1210514456, id);
+}
+
+/**
+ * CopySSHPassword puts the Box API key on the clipboard so it can be pasted
+ * as the SSH password (the Upstash console's "# Password is your API key").
+ * The key stays inside the Go process: pbcopy runs here and only an error is
+ * returned to the frontend.
+ */
+export function CopySSHPassword(): $CancellablePromise<void> {
+    return $Call.ByID(155643130);
+}
+
+/**
+ * Create provisions a new Upstash box and stores it right away, so the card
+ * appears immediately (the status is typically "creating"); the reconcile on
+ * List refreshes the status as provisioning completes. It also registers the
+ * box as an SSH connection in Zed's settings.
  */
 export function Create(name: string): $CancellablePromise<$models.Sandbox> {
     return $Call.ByID(3044054786, name);
 }
 
 /**
- * CreateFromSnapshot provisions a new box from a stored snapshot and registers
- * it like any other sandbox. The source snapshot is untouched.
+ * CreateFromSnapshot provisions a new box from a stored snapshot and stores
+ * it right away, so the card appears immediately (status typically
+ * "creating"); the reconcile on List refreshes the status as provisioning
+ * completes. The source snapshot is untouched.
  */
 export function CreateFromSnapshot(id: string, name: string): $CancellablePromise<$models.Sandbox> {
     return $Call.ByID(3585340506, id, name);
@@ -76,6 +101,15 @@ export function DeleteSnapshot(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * IsZedSyncEnabled reports whether created/deleted boxes are registered as
+ * SSH connections in Zed's settings. Defaults to true while no preference
+ * has been stored, matching the historical always-on behavior.
+ */
+export function IsZedSyncEnabled(): $CancellablePromise<boolean> {
+    return $Call.ByID(875470155);
+}
+
+/**
  * List returns all sandboxes, newest first. Before reading local rows it
  * reconciles with the cloud, so boxes created outside the app (Upstash
  * console, other tooling) appear and boxes deleted elsewhere disappear.
@@ -98,4 +132,13 @@ export function ListPublicURLs(id: string): $CancellablePromise<$models.PublicUR
  */
 export function ListSnapshots(): $CancellablePromise<$models.Snapshot[] | null> {
     return $Call.ByID(606727927);
+}
+
+/**
+ * SetZedSync stores the Zed connection-sync preference. It only affects
+ * future box creates/deletes: existing Zed entries are left untouched, so
+ * turning sync off never deletes the user's connections.
+ */
+export function SetZedSync(enabled: boolean): $CancellablePromise<void> {
+    return $Call.ByID(2130088402, enabled);
 }
